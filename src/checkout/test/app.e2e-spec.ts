@@ -17,7 +17,7 @@
  */
 
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, Logger } from '@nestjs/common';
 import request from 'supertest';
 import { AppModule } from './../src/app.module';
 import { StartedTestContainer, Wait } from 'testcontainers';
@@ -71,8 +71,36 @@ describe('AppController (e2e)', () => {
     return request(app.getHttpServer()).get('/health').expect(200);
   });
 
-  it('/checkout/test123 (GET)', () => {
-    return request(app.getHttpServer()).get('/checkout/test123').expect(404);
+  it.each([
+    {
+      path: '/checkout/private-customer',
+      expectedLog: /^GET \/checkout\/:customerId 404 /,
+    },
+    {
+      path: '/checkout/private-customer/unknown',
+      expectedLog: /^GET \S+ 404 /,
+    },
+  ])('keeps shopper data out of access logs for $path', async (example) => {
+    const log = jest.spyOn(Logger.prototype, 'log');
+    try {
+      const response = await request(app.getHttpServer())
+        .get(example.path)
+        .query({ ref: 'private-query' })
+        .set('User-Agent', 'private-agent')
+        .set('X-Request-Id', 'private-id')
+        .expect('X-Request-Id', /^[0-9a-f-]{36}$/)
+        .expect(404);
+
+      expect(log).toHaveBeenCalledWith(
+        expect.stringMatching(example.expectedLog),
+      );
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining(`requestId=${response.headers['x-request-id']}`),
+      );
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private-');
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('/checkout/test124 (POST)', () => {
